@@ -1276,7 +1276,8 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 			nbt = nbt.getCompound("Level");
 		}
 		if (nbt == null) return null;
-		String status = nbt.getString("Status");
+		// Renamed from "Status" to "status" in 26.4
+		String status = nbt.contains("status") ? nbt.getString("status") : nbt.getString("Status");
 		int version = orignbt.getInt("DataVersion");
 		boolean lit = nbt.getBoolean("isLightOn");
 		boolean hasLitState = false;
@@ -1466,12 +1467,21 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
                 long[] bdataPacked = nbtbiomes.getLongArray("data");
                 GenericNBTList bpalette = nbtbiomes.getList("palette", 8);
                 GenericBitStorage bdata = null;
-                if (bdataPacked.length > 0) {
+                // Up to 26.3 a section has one biome per 4x4x4 cell (64 entries), which never needs 64 longs.
+                // 26.4 stores one per block (4096 entries, 64 longs or more). Dynmap only keeps one biome
+                // per cell, so we take one of the blocks in the middle of each cell. 26.4 writes these with
+                // ceil(log2(palette size)) bits per entry.
+                boolean perBlock = bdataPacked.length >= 64;
+                if (perBlock) {
+                    bdata = nbt.makeBitStorage(Math.max(1, 32 - Integer.numberOfLeadingZeros(bpalette.size() - 1)), 4096, bdataPacked);
+                }
+                else if (bdataPacked.length > 0) {
                 	int valsPerLong = (64 / bdataPacked.length);
                     bdata = nbt.makeBitStorage((64 + valsPerLong - 1) / valsPerLong, 64, bdataPacked);
                 }
                 for (int j = 0; j < 64; j++) {
-                    int b = bdata != null ? bdata.get(j) : 0;
+                    int idx = perBlock ? ((((j & 0x30) >> 2) + 2) << 8) | (((j & 0xC) + 2) << 4) | (((j & 0x3) << 2) + 2) : j;
+                    int b = bdata != null ? bdata.get(idx) : 0;
                     sbld.xyzBiome(j & 0x3, (j & 0x30) >> 4, (j & 0xC) >> 2, BiomeMap.byBiomeResourceLocation(bpalette.getString(b)));
                 }
             }
