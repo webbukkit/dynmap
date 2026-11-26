@@ -2,6 +2,7 @@ package org.dynmap.fabric_26_1.command;
 
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
@@ -26,6 +27,15 @@ public class DynmapCommandExecutor implements Command<CommandSourceStack> {
         this.plugin = plugin;
     }
 
+    private static ArgumentType<?> greedyStringArgument() {
+        try {
+            return (ArgumentType<?>) Class.forName("net.minecraft.commands.arguments.StringArgument")
+                    .getMethod("greedyString").invoke(null);
+        } catch (ReflectiveOperationException e) {
+            return greedyString();
+        }
+    }
+
     public void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         final RootCommandNode<CommandSourceStack> root = dispatcher.getRoot();
 
@@ -33,7 +43,7 @@ public class DynmapCommandExecutor implements Command<CommandSourceStack> {
                 .executes(this)
                 .build();
 
-        final ArgumentCommandNode<CommandSourceStack, String> args = argument("args", greedyString())
+        final ArgumentCommandNode<CommandSourceStack, ?> args = argument("args", greedyStringArgument())
                 .executes(this)
                 .build();
 
