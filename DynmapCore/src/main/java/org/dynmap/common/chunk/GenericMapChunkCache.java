@@ -53,8 +53,8 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 	private static final int BLEND_SWAMP = 2;
 	private static final int BLEND_WATER = 3;
 	private static final int BLEND_COLORMAP = 4;
-	private static final int ZOOM_CACHE_SIZE = 1024;
-	private static final int ZOOM_CACHE_MASK = ZOOM_CACHE_SIZE - 1;
+	private static final int ZOOM_CACHE_BITS = 10;
+	private static final int ZOOM_CACHE_SIZE = 1 << ZOOM_CACHE_BITS;
 	private boolean useBiomeZoom;
 	private long biomeZoomSeed;
 
@@ -243,7 +243,9 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 		 */
 		private BiomeMap getZoomedBiome(int bx, int by, int bz) {
 			long key = (((long) (bx & 0x3FFFFFF)) << 38) | (((long) (bz & 0x3FFFFFF)) << 12) | (by & 0xFFF);
-			int slot = (int) ((key ^ (key >>> 21) ^ (key >>> 42)) & ZOOM_CACHE_MASK);
+			// Fibonacci hashing: the top bits of the product depend on every bit of the key, so the 25 blocks of a
+			// blend square land in different slots (the low bits of x and z alone would map them to one slot)
+			int slot = (int) ((key * 0x9E3779B97F4A7C15L) >>> (64 - ZOOM_CACHE_BITS));
 			BiomeMap bm = zoomCacheVal[slot];
 			if ((bm != null) && (zoomCacheKey[slot] == key)) {
 				return bm;
