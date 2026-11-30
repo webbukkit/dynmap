@@ -11,7 +11,7 @@ repositories {
         url 'https://jitpack.io'
     }
     maven {
-        url 'https://repo.codemc.org/repository/maven-releases/'
+        url 'https://repo.codemc.io/repository/maven-releases/'
     }
 }
 
