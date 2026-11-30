@@ -15,7 +15,7 @@ java {
 
 dependencies {
     implementation project(':DynmapCoreAPI')
-    implementation 'javax.servlet:javax.servlet-api:3.1'
+    implementation 'javax.servlet:javax.servlet-api:3.1.0'
     implementation'org.eclipse.jetty:jetty-server:9.4.26.v20200117'
     implementation 'org.eclipse.jetty:jetty-servlet:9.4.26.v20200117'
     implementation 'com.googlecode.json-simple:json-simple:1.1.1'
