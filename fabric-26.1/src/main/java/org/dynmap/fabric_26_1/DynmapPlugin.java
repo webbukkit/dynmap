@@ -118,6 +118,32 @@ public class DynmapPlugin {
 
     public static DynmapBlockState[] stateByID;
 
+    private static boolean hasSoundType = true;
+    private static java.lang.reflect.Method getSounds;
+
+    /**
+     * Name of the block's sound type, used as its material. 26.4 removed getSoundType(), so there
+     * getSounds() is called through reflection.
+     */
+    private static String getMaterialName(BlockState bs) {
+        if (hasSoundType) {
+            try {
+                return (bs.getSoundType() != null) ? bs.getSoundType().toString() : null;
+            } catch (NoSuchMethodError e) {
+                hasSoundType = false;
+            }
+        }
+        try {
+            if (getSounds == null) {
+                getSounds = BlockState.class.getMethod("getSounds");
+            }
+            Object sounds = getSounds.invoke(bs);
+            return (sounds instanceof java.util.Optional) ? ((java.util.Optional<?>) sounds).map(Object::toString).orElse(null) : null;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
+    }
+
     /**
      * Initialize block states (org.dynmap.blockstate.DynmapBlockState)
      */
@@ -170,7 +196,8 @@ public class DynmapPlugin {
                 //Log.info("statename=" + bn + "[" + statename + "], lightAtten=" + lightAtten);
                 // Fill in base attributes
                 bld.setBaseState(basebs).setStateIndex(idx - baseidx).setBlockName(bn).setStateName(statename).setLegacyBlockID(idx).setAttenuatesLight(lightAtten);
-                if (bs.getSoundType() != null) { bld.setMaterial(bs.getSoundType().toString()); }
+                String material = getMaterialName(bs);
+                if (material != null) { bld.setMaterial(material); }
 				if (bs.isSolid()) { bld.setSolid(); }
 				if (bs.isAir()) { bld.setAir(); }
 				if (bs.is(BlockTags.LOGS)) { bld.setLog(); }
