@@ -85,7 +85,7 @@ jobs:
           cache-read-only: ${{ !contains(fromJSON('["v3.0-community-edition"]'), github.ref_name) }}
 
       - name: Build core
-        run: ./gradlew :DynmapCoreAPI:build :DynmapCore:build --console=plain
+        run: ./gradlew :DynmapCoreAPI:build :DynmapCore:build --configure-on-demand --console=plain
 
       - name: Upload DynmapCore jar
         uses: actions/upload-artifact@v7
@@ -195,7 +195,7 @@ jobs:
 
       - name: Build ${{ matrix.module }}
         shell: bash
-        run: ./gradlew ${{ matrix.task }} --console=plain --info --stacktrace 2>&1 | tee build-${{ matrix.module }}.log
+        run: ./gradlew ${{ matrix.task }} --configure-on-demand --console=plain --info --stacktrace 2>&1 | tee build-${{ matrix.module }}.log
 
       - name: Print build errors
         if: failure()
