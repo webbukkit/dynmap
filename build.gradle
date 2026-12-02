@@ -15,11 +15,11 @@ eclipse {
 allprojects  {
   repositories {
      mavenLocal()
+     maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+     maven { url "https://repo.maven.apache.org/maven2" }
      maven { url 'https://libraries.minecraft.net/' }
-     maven { url "https://oss.sonatype.org/content/repositories/releases" }
      maven { url "https://oss.sonatype.org/content/repositories/snapshots" }
      maven { url "https://repo.mikeprimm.com" }
-     maven { url "https://repo.maven.apache.org/maven2" }
      maven { url "https://hub.spigotmc.org/nexus/content/repositories/snapshots/" }
      maven { url "https://repo.papermc.io/repository/maven-public/" }
   }
