@@ -84,6 +84,16 @@ jobs:
           # Write the Gradle cache only on these branches; others just read it
           cache-read-only: ${{ !contains(fromJSON('["v3.0-community-edition"]'), github.ref_name) }}
 
+      - name: Resolve dependencies
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew :DynmapCoreAPI:dependencies :DynmapCore:dependencies --configuration compileClasspath --configure-on-demand --console=plain && exit 0
+            echo "Attempt $attempt failed, retrying"
+            sleep $((attempt * 60))
+          done
+          exit 1
+
       - name: Build core
         run: ./gradlew :DynmapCoreAPI:build :DynmapCore:build --configure-on-demand --console=plain
 
@@ -192,6 +202,16 @@ jobs:
         with:
           # Write the Gradle cache only on these branches; others just read it
           cache-read-only: ${{ !contains(fromJSON('["v3.0-community-edition"]'), github.ref_name) }}
+
+      - name: Resolve dependencies
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew :${{ matrix.module }}:dependencies --configuration compileClasspath --configure-on-demand --console=plain && exit 0
+            echo "Attempt $attempt failed, retrying"
+            sleep $((attempt * 60))
+          done
+          exit 1
 
       - name: Build ${{ matrix.module }}
         shell: bash
