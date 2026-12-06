@@ -4,8 +4,8 @@ on:
   push:
     branches:
       - v3.0-community-edition
-    tags:
-      - 'ce-[0-9]*'
+  release:
+    types: [published]
   workflow_dispatch:
   pull_request:
     branches:
@@ -99,6 +99,8 @@ jobs:
   platform:
     needs: [version, core]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       ORG_GRADLE_PROJECT_version: ${{ needs.version.outputs.version }}
       ORG_GRADLE_PROJECT_fullVersion: ${{ needs.version.outputs.fullVersion }}
@@ -110,6 +112,11 @@ jobs:
           - module: spigot
             task: ':spigot:build'
             java: '25'
+            loaders: |
+              bukkit
+              paper
+              spigot
+            game-versions: '[1.13,26.3]'
           - module: fabric-1.14.4
             task: ':fabric-1.14.4:build'
             java: '21'
@@ -164,6 +171,10 @@ jobs:
           - module: forge-1.21.6
             task: ':forge-1.21.6:build'
             java: '21'
+            game-versions: |
+              1.21.6
+              1.21.7
+              1.21.8
           - module: forge-1.21.10
             task: ':forge-1.21.10:build'
             java: '21'
@@ -225,3 +236,30 @@ jobs:
           path: target/Dynmap-*.jar.MD5
           archive: false
           if-no-files-found: error
+
+      - name: Release name
+        id: release
+        if: github.event_name == 'release' && !contains(needs.version.outputs.version, '-')
+        shell: bash
+        run: |
+          m='${{ matrix.module }}'; name='Dynmap CE ${{ needs.version.outputs.version }}'
+          [ "$m" = spigot ] || { loader=${m%%-*}; name="$name (${loader^} ${m#*-})"; }
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release
+        if: github.event_name == 'release' && !contains(needs.version.outputs.version, '-')
+        uses: Kira-NT/mc-publish@c23376546a97f5ba7984e94445da359459b14419 # v3.3.2
+        with:
+          curseforge-id: ${{ matrix.module == 'spigot' && vars.CE_CURSEFORGE_PLUGIN_ID || vars.CE_CURSEFORGE_MOD_ID }}
+          curseforge-token: ${{ secrets.CE_CURSEFORGE_TOKEN }}
+          curseforge-changelog: ${{ github.event.release.body }}
+          modrinth-id: ${{ vars.CE_MODRINTH_ID }}
+          modrinth-token: ${{ secrets.CE_MODRINTH_TOKEN }}
+          modrinth-changelog: ${{ github.event.release.body }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          files: target/Dynmap-CE-*.jar
+          name: ${{ steps.release.outputs.name }}
+          version: ${{ needs.version.outputs.version }}
+          version-type: release
+          loaders: ${{ matrix.loaders || '${undefined}' }}
+          game-versions: ${{ matrix.game-versions || '${undefined}' }}
