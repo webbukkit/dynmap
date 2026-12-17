@@ -253,9 +253,10 @@ jobs:
           curseforge-id: ${{ matrix.module == 'spigot' && vars.CE_CURSEFORGE_PLUGIN_ID || vars.CE_CURSEFORGE_MOD_ID }}
           curseforge-token: ${{ secrets.CE_CURSEFORGE_TOKEN }}
           curseforge-changelog: ${{ github.event.release.body }}
-          modrinth-id: ${{ vars.CE_MODRINTH_ID }}
-          modrinth-token: ${{ secrets.CE_MODRINTH_TOKEN }}
-          modrinth-changelog: ${{ github.event.release.body }}
+          # Modrinth is disabled until the project review is approved
+          # modrinth-id: ${{ vars.CE_MODRINTH_ID }}
+          # modrinth-token: ${{ secrets.CE_MODRINTH_TOKEN }}
+          # modrinth-changelog: ${{ github.event.release.body }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           files: target/Dynmap-CE-*.jar
           name: ${{ steps.release.outputs.name }}
