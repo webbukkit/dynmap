@@ -16,6 +16,7 @@ permissions:
 
 jobs:
   version:
+    name: Compute version
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
@@ -69,6 +70,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   core:
+    name: Build core
     needs: version
     runs-on: ubuntu-latest
     env:
@@ -102,7 +104,7 @@ jobs:
           if-no-files-found: error
 
   platform:
-    name: ${{ matrix.module }}
+    name: Build ${{ matrix.module }}
     needs: [version, core]
     runs-on: ubuntu-latest
     env:
@@ -110,6 +112,8 @@ jobs:
       ORG_GRADLE_PROJECT_fullVersion: ${{ needs.version.outputs.fullVersion }}
     strategy:
       fail-fast: false
+      # Running all at once makes some builds fail with HTTP 429 from the Maven repositories
+      max-parallel: 10
       matrix:
         include: ${{ fromJSON(needs.version.outputs.platforms) }}
     steps:
@@ -176,7 +180,7 @@ jobs:
 
   # Runs only when every platform built successfully.
   publish:
-    name: publish ${{ matrix.module }}
+    name: Publish ${{ matrix.module }}
     needs: [version, platform]
     if: github.event_name == 'release' && !contains(needs.version.outputs.version, '-')
     runs-on: ubuntu-latest
