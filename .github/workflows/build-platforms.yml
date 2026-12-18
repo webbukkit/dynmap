@@ -22,6 +22,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       fullVersion: ${{ steps.v.outputs.fullVersion }}
       platforms: ${{ steps.platforms.outputs.platforms }}
+      release: ${{ steps.v.outputs.release }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,8 +58,13 @@ jobs:
             full="3.x-dev+$hash"
             kind="dev build, no ce-* tag found"
           fi
+          release=false
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = "refs/tags/ce-$version" ]; then
+            release=true
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "fullVersion=$full" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
           echo "Version: $full (jar: $version)"
           {
             echo "### Version"
@@ -67,6 +73,7 @@ jobs:
             echo "- Last tag: \`${desc:-none}\`"
             echo "- Jar version: \`$version\`"
             echo "- Full version (\`/dynmap version\`): \`$full\`"
+            echo "- Publish release: $release"
           } >> "$GITHUB_STEP_SUMMARY"
 
   core:
@@ -168,3 +175,96 @@ jobs:
           path: target/Dynmap-*.jar.MD5
           archive: false
           if-no-files-found: error
+
+  # Created once here: parallel mc-publish runs would each create one, and it skips drafts
+  release:
+    name: Create release
+    needs: [version, platform]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-${{ github.ref }}
+    permissions:
+      contents: write
+    outputs:
+      changelog: ${{ steps.release.outputs.changelog }}
+    steps:
+      - name: Create release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$draft" = true ]; then
+              echo "Release $TAG is a draft, publishing it"
+              gh release edit "$TAG" --draft=false
+            else
+              echo "Release $TAG already exists, keeping it"
+            fi
+          else
+            gh release create "$TAG" --verify-tag --title "Dynmap CE $VERSION" --generate-notes
+          fi
+          delimiter="EOF_$(openssl rand -hex 8)"
+          {
+            echo "changelog<<$delimiter"
+            gh release view "$TAG" --json body --jq .body
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Publish ${{ matrix.module }}
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-${{ github.ref }}-${{ matrix.module }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.version.outputs.platforms) }}
+    steps:
+      - name: Download jar
+        uses: actions/download-artifact@v8
+        with:
+          name: Dynmap-CE-${{ needs.version.outputs.version }}-${{ matrix.module }}.jar
+          path: release
+
+      # Before CurseForge, so a failed job can be re-run without a duplicate upload there
+      - name: Attach jar to GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          shopt -s globstar
+          gh release upload "$GITHUB_REF_NAME" release/**/*.jar --clobber
+
+      - name: Release name
+        id: release
+        shell: bash
+        run: |
+          m='${{ matrix.module }}'; name='Dynmap CE ${{ needs.version.outputs.version }}'
+          [ "$m" = spigot ] || { loader=${m%%-*}; name="$name (${loader^} ${m#*-})"; }
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release
+        uses: Kira-NT/mc-publish@c23376546a97f5ba7984e94445da359459b14419 # v3.3.2
+        with:
+          curseforge-id: ${{ matrix.module == 'spigot' && vars.CE_CURSEFORGE_PLUGIN_ID || vars.CE_CURSEFORGE_MOD_ID }}
+          curseforge-token: ${{ secrets.CE_CURSEFORGE_TOKEN }}
+          curseforge-changelog: ${{ needs.release.outputs.changelog }}
+          # Modrinth is disabled until the project is approved
+          # modrinth-id: ${{ vars.CE_MODRINTH_ID }}
+          # modrinth-token: ${{ secrets.CE_MODRINTH_TOKEN }}
+          # modrinth-changelog: ${{ needs.release.outputs.changelog }}
+          files: release/**/*.jar
+          name: ${{ steps.release.outputs.name }}
+          version: ${{ needs.version.outputs.version }}
+          version-type: release
+          loaders: ${{ matrix.loaders || '${undefined}' }}
+          game-versions: ${{ matrix.game-versions || '${undefined}' }}
