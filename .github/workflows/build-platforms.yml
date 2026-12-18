@@ -119,6 +119,8 @@ jobs:
       ORG_GRADLE_PROJECT_fullVersion: ${{ needs.version.outputs.fullVersion }}
     strategy:
       fail-fast: false
+      # Running all at once makes some builds fail with HTTP 429 from the Maven repositories
+      max-parallel: 10
       matrix:
         # Keep in sync with the platform modules in settings.gradle
         include:
