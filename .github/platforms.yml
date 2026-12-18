@@ -1,0 +1,56 @@
+# Platform modules of build-platforms.yml, keep in sync with settings.gradle
+- module: spigot
+  java: '25'
+  loaders: |
+    bukkit
+    paper
+    spigot
+  game-versions: '[1.13,26.4]'
+- module: fabric-1.14.4
+  java: '21'
+- module: fabric-1.15.2
+  java: '21'
+- module: fabric-1.16.4
+  java: '21'
+- module: fabric-1.17.1
+  java: '21'
+- module: fabric-1.18.2
+  java: '21'
+- module: fabric-1.19.4
+  java: '21'
+- module: fabric-1.20.6
+  java: '21'
+- module: fabric-1.21.6
+  java: '21'
+- module: fabric-1.21.9-10
+  java: '21'
+- module: fabric-1.21.11
+  java: '21'
+- module: fabric-26.1
+  java: '25'
+- module: forge-1.17.1
+  java: |
+    8
+    21
+- module: forge-1.18.2
+  java: |
+    8
+    21
+- module: forge-1.19.3
+  java: |
+    8
+    21
+- module: forge-1.20.6
+  java: '21'
+- module: forge-1.21.6
+  java: '21'
+  game-versions: |
+    1.21.6
+    1.21.7
+    1.21.8
+- module: forge-1.21.10
+  java: '21'
+- module: forge-1.21.11
+  java: '21'
+- module: forge-26.1
+  java: '25'

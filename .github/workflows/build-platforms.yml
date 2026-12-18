@@ -16,14 +16,21 @@ permissions:
 
 jobs:
   version:
+    name: Compute version
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
       fullVersion: ${{ steps.v.outputs.fullVersion }}
+      platforms: ${{ steps.platforms.outputs.platforms }}
+      release: ${{ steps.v.outputs.release }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Platform list
+        id: platforms
+        run: echo "platforms=$(yq -o=json -I=0 .github/platforms.yml)" >> "$GITHUB_OUTPUT"
 
       # Tag ce-X.Y.Z -> 3.10.0, N commits after it -> 3.10.1-dev.N, no tag -> 3.x-dev.
       - name: Compute version
@@ -51,8 +58,13 @@ jobs:
             full="3.x-dev+$hash"
             kind="dev build, no ce-* tag found"
           fi
+          release=false
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = "refs/tags/ce-$version" ]; then
+            release=true
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "fullVersion=$full" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
           echo "Version: $full (jar: $version)"
           {
             echo "### Version"
@@ -61,9 +73,11 @@ jobs:
             echo "- Last tag: \`${desc:-none}\`"
             echo "- Jar version: \`$version\`"
             echo "- Full version (\`/dynmap version\`): \`$full\`"
+            echo "- Publish release: $release"
           } >> "$GITHUB_STEP_SUMMARY"
 
   core:
+    name: Build core
     needs: version
     runs-on: ubuntu-latest
     env:
@@ -97,6 +111,7 @@ jobs:
           if-no-files-found: error
 
   platform:
+    name: Build ${{ matrix.module }}
     needs: [version, core]
     runs-on: ubuntu-latest
     env:
@@ -104,75 +119,10 @@ jobs:
       ORG_GRADLE_PROJECT_fullVersion: ${{ needs.version.outputs.fullVersion }}
     strategy:
       fail-fast: false
+      # More parallel jobs get HTTP 429 from the Maven repositories
+      max-parallel: 10
       matrix:
-        # Keep in sync with the platform modules in settings.gradle
-        include:
-          - module: spigot
-            task: ':spigot:build'
-            java: '25'
-          - module: fabric-1.14.4
-            task: ':fabric-1.14.4:build'
-            java: '21'
-          - module: fabric-1.15.2
-            task: ':fabric-1.15.2:build'
-            java: '21'
-          - module: fabric-1.16.4
-            task: ':fabric-1.16.4:build'
-            java: '21'
-          - module: fabric-1.17.1
-            task: ':fabric-1.17.1:build'
-            java: '21'
-          - module: fabric-1.18.2
-            task: ':fabric-1.18.2:build'
-            java: '21'
-          - module: fabric-1.19.4
-            task: ':fabric-1.19.4:build'
-            java: '21'
-          - module: fabric-1.20.6
-            task: ':fabric-1.20.6:build'
-            java: '21'
-          - module: fabric-1.21.6
-            task: ':fabric-1.21.6:build'
-            java: '21'
-          - module: fabric-1.21.9-10
-            task: ':fabric-1.21.9-10:build'
-            java: '21'
-          - module: fabric-1.21.11
-            task: ':fabric-1.21.11:build'
-            java: '21'
-          - module: fabric-26.1
-            task: ':fabric-26.1:build'
-            java: '25'
-          - module: forge-1.17.1
-            task: ':forge-1.17.1:build'
-            java: |
-              8
-              21
-          - module: forge-1.18.2
-            task: ':forge-1.18.2:build'
-            java: |
-              8
-              21
-          - module: forge-1.19.3
-            task: ':forge-1.19.3:build'
-            java: |
-              8
-              21
-          - module: forge-1.20.6
-            task: ':forge-1.20.6:build'
-            java: '21'
-          - module: forge-1.21.6
-            task: ':forge-1.21.6:build'
-            java: '21'
-          - module: forge-1.21.10
-            task: ':forge-1.21.10:build'
-            java: '21'
-          - module: forge-1.21.11
-            task: ':forge-1.21.11:build'
-            java: '21'
-          - module: forge-26.1
-            task: ':forge-26.1:build'
-            java: '25'
+        include: ${{ fromJSON(needs.version.outputs.platforms) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -185,7 +135,7 @@ jobs:
 
       - name: Build ${{ matrix.module }}
         shell: bash
-        run: ./gradlew ${{ matrix.task }} --console=plain --info --stacktrace 2>&1 | tee build-${{ matrix.module }}.log
+        run: ./gradlew :${{ matrix.module }}:build --console=plain --info --stacktrace 2>&1 | tee build-${{ matrix.module }}.log
 
       - name: Print build errors
         if: failure()
@@ -225,3 +175,99 @@ jobs:
           path: target/Dynmap-*.jar.MD5
           archive: false
           if-no-files-found: error
+
+  # Created once here: parallel mc-publish runs would each create one, and it skips drafts
+  release:
+    name: Create release
+    needs: [version, platform]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-${{ github.ref }}
+    permissions:
+      contents: write
+    outputs:
+      changelog: ${{ steps.release.outputs.changelog }}
+    steps:
+      - name: Create release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$draft" = true ]; then
+              echo "Release $TAG is a draft, publishing it"
+              gh release edit "$TAG" --draft=false
+            else
+              echo "Release $TAG already exists, keeping it"
+            fi
+          else
+            gh release create "$TAG" --verify-tag --title "Dynmap CE $VERSION" --generate-notes
+          fi
+          body=$(gh release view "$TAG" --json body --jq .body)
+          link="GitHub release: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
+          delimiter="EOF_$(openssl rand -hex 8)"
+          {
+            echo "changelog<<$delimiter"
+            if [ -n "$body" ]; then printf '%s\n\n' "$body"; fi
+            echo "$link"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Publish ${{ matrix.module }}
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-${{ github.ref }}-${{ matrix.module }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.version.outputs.platforms) }}
+    steps:
+      - name: Download jar
+        uses: actions/download-artifact@v8
+        with:
+          name: Dynmap-CE-${{ needs.version.outputs.version }}-${{ matrix.module }}.jar
+          path: release
+
+      # Before CurseForge, so a failed job can be re-run without a duplicate upload there
+      - name: Attach jar to GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          shopt -s globstar
+          gh release upload "$GITHUB_REF_NAME" release/**/*.jar --clobber
+
+      - name: Release name
+        id: release
+        shell: bash
+        run: |
+          m='${{ matrix.module }}'; name='Dynmap CE ${{ needs.version.outputs.version }}'
+          [ "$m" = spigot ] || { loader=${m%%-*}; name="$name (${loader^} ${m#*-})"; }
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release
+        uses: Kira-NT/mc-publish@c23376546a97f5ba7984e94445da359459b14419 # v3.3.2
+        with:
+          curseforge-id: ${{ matrix.module == 'spigot' && vars.CE_CURSEFORGE_PLUGIN_ID || vars.CE_CURSEFORGE_MOD_ID }}
+          curseforge-token: ${{ secrets.CE_CURSEFORGE_TOKEN }}
+          curseforge-changelog: ${{ needs.release.outputs.changelog }}
+          # Modrinth is disabled until the project is approved
+          # modrinth-id: ${{ vars.CE_MODRINTH_ID }}
+          # modrinth-token: ${{ secrets.CE_MODRINTH_TOKEN }}
+          # modrinth-changelog: ${{ needs.release.outputs.changelog }}
+          files: release/**/*.jar
+          name: ${{ steps.release.outputs.name }}
+          version: ${{ needs.version.outputs.version }}
+          version-type: release
+          loaders: ${{ matrix.loaders || '${undefined}' }}
+          game-versions: ${{ matrix.game-versions || '${undefined}' }}
