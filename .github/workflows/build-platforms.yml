@@ -16,14 +16,20 @@ permissions:
 
 jobs:
   version:
+    name: Compute version
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
       fullVersion: ${{ steps.v.outputs.fullVersion }}
+      platforms: ${{ steps.platforms.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Platform list
+        id: platforms
+        run: echo "platforms=$(yq -o=json -I=0 .github/platforms.yml)" >> "$GITHUB_OUTPUT"
 
       # Tag ce-X.Y.Z -> 3.10.0, N commits after it -> 3.10.1-dev.N, no tag -> 3.x-dev.
       - name: Compute version
@@ -64,6 +70,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   core:
+    name: Build core
     needs: version
     runs-on: ubuntu-latest
     env:
@@ -97,6 +104,7 @@ jobs:
           if-no-files-found: error
 
   platform:
+    name: Build ${{ matrix.module }}
     needs: [version, core]
     runs-on: ubuntu-latest
     env:
@@ -104,75 +112,10 @@ jobs:
       ORG_GRADLE_PROJECT_fullVersion: ${{ needs.version.outputs.fullVersion }}
     strategy:
       fail-fast: false
+      # More parallel jobs get HTTP 429 from the Maven repositories
+      max-parallel: 10
       matrix:
-        # Keep in sync with the platform modules in settings.gradle
-        include:
-          - module: spigot
-            task: ':spigot:build'
-            java: '25'
-          - module: fabric-1.14.4
-            task: ':fabric-1.14.4:build'
-            java: '21'
-          - module: fabric-1.15.2
-            task: ':fabric-1.15.2:build'
-            java: '21'
-          - module: fabric-1.16.4
-            task: ':fabric-1.16.4:build'
-            java: '21'
-          - module: fabric-1.17.1
-            task: ':fabric-1.17.1:build'
-            java: '21'
-          - module: fabric-1.18.2
-            task: ':fabric-1.18.2:build'
-            java: '21'
-          - module: fabric-1.19.4
-            task: ':fabric-1.19.4:build'
-            java: '21'
-          - module: fabric-1.20.6
-            task: ':fabric-1.20.6:build'
-            java: '21'
-          - module: fabric-1.21.6
-            task: ':fabric-1.21.6:build'
-            java: '21'
-          - module: fabric-1.21.9-10
-            task: ':fabric-1.21.9-10:build'
-            java: '21'
-          - module: fabric-1.21.11
-            task: ':fabric-1.21.11:build'
-            java: '21'
-          - module: fabric-26.1
-            task: ':fabric-26.1:build'
-            java: '25'
-          - module: forge-1.17.1
-            task: ':forge-1.17.1:build'
-            java: |
-              8
-              21
-          - module: forge-1.18.2
-            task: ':forge-1.18.2:build'
-            java: |
-              8
-              21
-          - module: forge-1.19.3
-            task: ':forge-1.19.3:build'
-            java: |
-              8
-              21
-          - module: forge-1.20.6
-            task: ':forge-1.20.6:build'
-            java: '21'
-          - module: forge-1.21.6
-            task: ':forge-1.21.6:build'
-            java: '21'
-          - module: forge-1.21.10
-            task: ':forge-1.21.10:build'
-            java: '21'
-          - module: forge-1.21.11
-            task: ':forge-1.21.11:build'
-            java: '21'
-          - module: forge-26.1
-            task: ':forge-26.1:build'
-            java: '25'
+        include: ${{ fromJSON(needs.version.outputs.platforms) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -185,7 +128,7 @@ jobs:
 
       - name: Build ${{ matrix.module }}
         shell: bash
-        run: ./gradlew ${{ matrix.task }} --console=plain --info --stacktrace 2>&1 | tee build-${{ matrix.module }}.log
+        run: ./gradlew :${{ matrix.module }}:build --console=plain --info --stacktrace 2>&1 | tee build-${{ matrix.module }}.log
 
       - name: Print build errors
         if: failure()
