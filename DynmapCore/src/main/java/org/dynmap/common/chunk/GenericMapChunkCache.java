@@ -48,11 +48,9 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 
 	// Biome Blend radius of the vanilla client (Options.biomeBlendRadius, default 2 = 5x5)
 	private static final int BIOME_BLEND_RADIUS = 2;
-	private static final int BLEND_GRASS = 0;
-	private static final int BLEND_FOLIAGE = 1;
-	private static final int BLEND_SWAMP = 2;
-	private static final int BLEND_WATER = 3;
-	private static final int BLEND_COLORMAP = 4;
+	private enum BlendType {
+		GRASS, FOLIAGE, SWAMP, WATER, COLORMAP
+	}
 	private static final int ZOOM_CACHE_BITS = 10;
 	private static final int ZOOM_CACHE_SIZE = 1 << ZOOM_CACHE_BITS;
 	private boolean useBiomeZoom;
@@ -104,7 +102,8 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 		private final int sealevel;
 		private final long[] zoomCacheKey = new long[ZOOM_CACHE_SIZE];
 		private final BiomeMap[] zoomCacheVal = new BiomeMap[ZOOM_CACHE_SIZE];
-		private int blendX, blendY, blendZ, blendMode = -1, blendResult;
+		private int blendX, blendY, blendZ, blendResult;
+		private BlendType blendType;
 		private int[] blendMap, blendSwampMap;
 
 		OurMapIterator(int x0, int y0, int z0) {
@@ -291,8 +290,8 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 		 * Average of the biome colors over a (2r+1)x(2r+1) square, as ClientLevel.calculateBlockTint does with the
 		 * default Biome Blend setting. Texels of the same block share the result, so the last one is cached.
 		 */
-		private int getBlendedColor(int mode, int[] colormap, int[] swampmap) {
-			if ((blendX == x) && (blendY == y) && (blendZ == z) && (blendMode == mode) && (blendMap == colormap)
+		private int getBlendedColor(BlendType type, int[] colormap, int[] swampmap) {
+			if ((blendX == x) && (blendY == y) && (blendZ == z) && (blendType == type) && (blendMap == colormap)
 					&& (blendSwampMap == swampmap)) {
 				return blendResult;
 			}
@@ -307,17 +306,17 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 						BiomeMap bm = getBlendBiome(dx, dz);
 						if (bm == BiomeMap.NULL) continue;
 						int rmult;
-						switch (mode) {
-							case BLEND_GRASS:
+						switch (type) {
+							case GRASS:
 								rmult = getGrassColor(bm, colormap, x + dx, z + dz);
 								break;
-							case BLEND_FOLIAGE:
+							case FOLIAGE:
 								rmult = getFoliageColor(bm, colormap, x + dx, z + dz);
 								break;
-							case BLEND_SWAMP:
+							case SWAMP:
 								rmult = (bm == BiomeMap.SWAMPLAND) ? swampmap[bm.biomeLookup()] : colormap[bm.biomeLookup()];
 								break;
-							case BLEND_WATER:
+							case WATER:
 								rmult = bm.getWaterColorMult();
 								break;
 							default:
@@ -338,7 +337,7 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 			blendX = x;
 			blendY = y;
 			blendZ = z;
-			blendMode = mode;
+			blendType = type;
 			blendMap = colormap;
 			blendSwampMap = swampmap;
 			blendResult = mult;
@@ -347,27 +346,27 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 
 		@Override
 		public final int getSmoothGrassColorMultiplier(int[] colormap) {
-			return getBlendedColor(BLEND_GRASS, colormap, null);
+			return getBlendedColor(BlendType.GRASS, colormap, null);
 		}
 
 		@Override
 		public final int getSmoothFoliageColorMultiplier(int[] colormap) {
-			return getBlendedColor(BLEND_FOLIAGE, colormap, null);
+			return getBlendedColor(BlendType.FOLIAGE, colormap, null);
 		}
 
 		@Override
 		public final int getSmoothColorMultiplier(int[] colormap, int[] swampmap) {
-			return getBlendedColor(BLEND_SWAMP, colormap, swampmap);
+			return getBlendedColor(BlendType.SWAMP, colormap, swampmap);
 		}
 
 		@Override
 		public final int getSmoothWaterColorMultiplier() {
-			return getBlendedColor(BLEND_WATER, null, null);
+			return getBlendedColor(BlendType.WATER, null, null);
 		}
 
 		@Override
 		public final int getSmoothWaterColorMultiplier(int[] colormap) {
-			return getBlendedColor(BLEND_COLORMAP, colormap, null);
+			return getBlendedColor(BlendType.COLORMAP, colormap, null);
 		}
 
 		/**

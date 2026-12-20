@@ -255,10 +255,18 @@ public class BukkitWorld extends DynmapWorld {
     }
     // Since 1.18 the client picks the biome of a block from the 3D noise biomes with seeded jitter
     private static final boolean biomeZoom3D = HDBlockModels.checkVersionRange(Bukkit.getBukkitVersion().split("-")[0], "1.18-");
+    // { seed, BiomeManager.obfuscateSeed(seed) }, swapped as a whole so render threads never see a mismatched pair
+    private volatile long[] biomeZoomSeedCache;
     @Override
     public Long getBiomeZoomSeed() {
         if ((world != null) && biomeZoom3D) {
-            return Hashing.sha256().hashLong(world.getSeed()).asLong();	// BiomeManager.obfuscateSeed
+            long seed = world.getSeed();
+            long[] cached = biomeZoomSeedCache;
+            if ((cached == null) || (cached[0] != seed)) {
+                cached = new long[] { seed, Hashing.sha256().hashLong(seed).asLong() };	// BiomeManager.obfuscateSeed
+                biomeZoomSeedCache = cached;
+            }
+            return cached[1];
         }
         return null;
     }
