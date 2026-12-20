@@ -281,7 +281,22 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 
 		private BiomeMap getBlendBiome(int dx, int dz) {
 			if (useBiomeZoom) {
-				return getZoomedBiome(x + dx, y, z + dz);
+				int nx = x + dx;
+				int nz = z + dz;
+				int cx = nx >> 4;
+				int cz = nz >> 4;
+				if ((cx < x_min) || (cx > x_max) || (cz < z_min) || (cz > z_max)) {
+					return BiomeMap.NULL;
+				}
+				GenericChunk c = snaparray[(cx - x_min) + ((cz - z_min) * x_dim)];
+				if (c == null) {
+					return BiomeMap.NULL;
+				}
+				// Since 26.4 the zoom is applied when the chunk is generated: read the biome of the block
+				if (c.biomesPerBlock) {
+					return c.getBiome(nx, y, nz);
+				}
+				return getZoomedBiome(nx, y, nz);
 			}
 			return getBiomeRel(dx, dz);
 		}
@@ -1238,6 +1253,9 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 		return true;
 	}
 
+	// Data version of 26.4-snapshot-1, the first to store biomes per block
+	private static final int DATA_VERSION_BIOMES_PER_BLOCK = 5119;
+
 	private static final String litStates[] = { "light", "spawn", "heightmaps", "full", "minecraft:light", "minecraft:spawn", "minecraft:heightmaps", "minecraft:full"};
 
 	/**
@@ -1342,6 +1360,9 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 
 		// Set chunk info
 		bld.coords(x, z).chunkStatus(status).dataVersion(version);
+		// Biomes are stored per block since 26.4-snapshot-1. A section with a single biome does not show it,
+		// so also go by the data version.
+		boolean biomesPerBlock = (version >= DATA_VERSION_BIOMES_PER_BLOCK);
 		
         if (nbt.contains("InhabitedTime")) {
         	bld.inhabitedTicks(nbt.getLong("InhabitedTime"));
@@ -1513,21 +1534,26 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
                 GenericNBTList bpalette = nbtbiomes.getList("palette", 8);
                 GenericBitStorage bdata = null;
                 // Up to 26.3 a section has one biome per 4x4x4 cell (64 entries), which never needs 64 longs.
-                // 26.4 stores one per block (4096 entries, 64 longs or more). Dynmap only keeps one biome
-                // per cell, so we take one of the blocks in the middle of each cell. 26.4 writes these with
-                // ceil(log2(palette size)) bits per entry.
-                boolean perBlock = bdataPacked.length >= 64;
-                if (perBlock) {
-                    bdata = nbt.makeBitStorage(Math.max(1, 32 - Integer.numberOfLeadingZeros(bpalette.size() - 1)), 4096, bdataPacked);
+                // 26.4 stores one per block (4096 entries, 64 longs or more), written with
+                // ceil(log2(palette size)) bits per entry. These are kept packed and read per block.
+                if (bdataPacked.length >= 64) {
+                    BiomeMap[] bpal = new BiomeMap[bpalette.size()];
+                    for (int j = 0; j < bpal.length; j++) {
+                        bpal[j] = BiomeMap.byBiomeResourceLocation(bpalette.getString(j));
+                    }
+                    bdata = nbt.makeBitStorage(Math.max(1, 32 - Integer.numberOfLeadingZeros(bpal.length - 1)), 4096, bdataPacked);
+                    sbld.packedBiomes(bpal, bdata);
+                    biomesPerBlock = true;
                 }
-                else if (bdataPacked.length > 0) {
-                	int valsPerLong = (64 / bdataPacked.length);
-                    bdata = nbt.makeBitStorage((64 + valsPerLong - 1) / valsPerLong, 64, bdataPacked);
-                }
-                for (int j = 0; j < 64; j++) {
-                    int idx = perBlock ? ((((j & 0x30) >> 2) + 2) << 8) | (((j & 0xC) + 2) << 4) | (((j & 0x3) << 2) + 2) : j;
-                    int b = bdata != null ? bdata.get(idx) : 0;
-                    sbld.xyzBiome(j & 0x3, (j & 0x30) >> 4, (j & 0xC) >> 2, BiomeMap.byBiomeResourceLocation(bpalette.getString(b)));
+                else {
+                    if (bdataPacked.length > 0) {
+                        int valsPerLong = (64 / bdataPacked.length);
+                        bdata = nbt.makeBitStorage((64 + valsPerLong - 1) / valsPerLong, 64, bdataPacked);
+                    }
+                    for (int j = 0; j < 64; j++) {
+                        int b = bdata != null ? bdata.get(j) : 0;
+                        sbld.xyzBiome(j & 0x3, (j & 0x30) >> 4, (j & 0xC) >> 2, BiomeMap.byBiomeResourceLocation(bpalette.getString(b)));
+                    }
                 }
             }
 			else {	// Else, apply legacy biomes
@@ -1558,6 +1584,7 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
         	//Log.info(String.format("generateSky(%d,%d)", x, z));
         	bld.generateSky();
         }
+		bld.biomesPerBlock(biomesPerBlock);
 		return bld.build();
 	}
 
