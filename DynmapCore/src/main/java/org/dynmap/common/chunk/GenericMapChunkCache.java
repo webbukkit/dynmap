@@ -46,6 +46,49 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 	private static final BlockStep unstep[] = { BlockStep.X_MINUS, BlockStep.Y_MINUS, BlockStep.Z_MINUS,
 			BlockStep.X_PLUS, BlockStep.Y_PLUS, BlockStep.Z_PLUS };
 
+	// Biome Blend radius of the vanilla client (Options.biomeBlendRadius, default 2 = 5x5)
+	private static final int BIOME_BLEND_RADIUS = 2;
+	private enum BlendType {
+		GRASS, FOLIAGE, SWAMP, WATER, COLORMAP
+	}
+	private static final int ZOOM_CACHE_BITS = 10;
+	private static final int ZOOM_CACHE_SIZE = 1 << ZOOM_CACHE_BITS;
+	private boolean useBiomeZoom;
+	private long biomeZoomSeed;
+
+	// Same as LinearCongruentialGenerator.next
+	private static long lcgNext(long rval, long c) {
+		rval *= rval * 6364136223846793005L + 1442695040888963407L;
+		return rval + c;
+	}
+
+	// Same as BiomeManager.getFiddle
+	private static double getFiddle(long rval) {
+		double uniform = Math.floorMod(rval >> 24, 1024L) / 1024.0;
+		return (uniform - 0.5) * 0.9;
+	}
+
+	// Same as BiomeManager.getFiddledDistance
+	private static double getFiddledDistance(long seed, int xRandom, int yRandom, int zRandom, double distanceX,
+			double distanceY, double distanceZ) {
+		long rval = seed;
+		rval = lcgNext(rval, xRandom);
+		rval = lcgNext(rval, yRandom);
+		rval = lcgNext(rval, zRandom);
+		rval = lcgNext(rval, xRandom);
+		rval = lcgNext(rval, yRandom);
+		rval = lcgNext(rval, zRandom);
+		double fiddleX = getFiddle(rval);
+		rval = lcgNext(rval, seed);
+		double fiddleY = getFiddle(rval);
+		rval = lcgNext(rval, seed);
+		double fiddleZ = getFiddle(rval);
+		double dz = distanceZ + fiddleZ;
+		double dy = distanceY + fiddleY;
+		double dx = distanceX + fiddleX;
+		return dz * dz + dy * dy + dx * dx;
+	}
+
 	/**
 	 * Iterator for traversing map chunk cache (base is for non-snapshot)
 	 */
@@ -57,6 +100,11 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 		private final int worldheight;
 		private final int ymin;
 		private final int sealevel;
+		private final long[] zoomCacheKey = new long[ZOOM_CACHE_SIZE];
+		private final BiomeMap[] zoomCacheVal = new BiomeMap[ZOOM_CACHE_SIZE];
+		private int blendX, blendY, blendZ, blendResult;
+		private BlendType blendType;
+		private int[] blendMap, blendSwampMap;
 
 		OurMapIterator(int x0, int y0, int z0) {
 			initialize(x0, y0, z0);
@@ -172,85 +220,123 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 			}
 		}
 		
-		@Override
-		public final int getSmoothGrassColorMultiplier(int[] colormap) {
-			int mult;
-
-			try {
-				int raccum = 0;
-				int gaccum = 0;
-				int baccum = 0;
-				int cnt = 0;
-				for (int dx = -1; dx <= 1; dx++) {
-					for (int dz = -1; dz <= 1; dz++) {
-						BiomeMap bm = getBiomeRel(dx, dz);
-						if (bm == BiomeMap.NULL) continue; 
-						int rmult = getGrassColor(bm, colormap, getX() + dx, getZ() + dz);
-						raccum += (rmult >> 16) & 0xFF;
-						gaccum += (rmult >> 8) & 0xFF;
-						baccum += rmult & 0xFF;
-						cnt++;
-					}
-				}
-				cnt = (cnt > 0) ? cnt : 1;
-				mult = ((raccum / cnt) << 16) | ((gaccum / cnt) << 8) | (baccum / cnt);
-			} catch (Exception exc) {
-				//Log.info("getSmoothGrassColorMultiplier() error: " + exc);
-				mult = 0xFFFFFF;
+		/**
+		 * Noise biome (4x4x4 cell) at the given quart coordinates, like ChunkAccess.getNoiseBiome (Y clamped to the world)
+		 */
+		private BiomeMap getNoiseBiome(int qx, int qy, int qz) {
+			int nx = qx << 2;
+			int nz = qz << 2;
+			int cx = nx >> 4;
+			int cz = nz >> 4;
+			if ((cx < x_min) || (cx > x_max) || (cz < z_min) || (cz > z_max)) {
+				return BiomeMap.NULL;
 			}
-
-			//Log.info(String.format("getSmoothGrassColorMultiplier() at %d, %d = %X", x, z, mult));
-			return mult;
+			int ny = Math.max(ymin, Math.min(worldheight - 1, qy << 2));
+			GenericChunk c = snaparray[(cx - x_min) + ((cz - z_min) * x_dim)];
+			return (c != null) ? c.getBiome(nx, ny, nz) : BiomeMap.NULL;
 		}
 
-		@Override
-		public final int getSmoothFoliageColorMultiplier(int[] colormap) {
-			int mult = 0xFFFFFF;
-
-			try {
-				int raccum = 0;
-				int gaccum = 0;
-				int baccum = 0;
-				int cnt = 0;
-				for (int dx = -1; dx <= 1; dx++) {
-					for (int dz = -1; dz <= 1; dz++) {
-						BiomeMap bm = getBiomeRel(dx, dz);
-						if (bm == BiomeMap.NULL) continue; 
-						int rmult = getFoliageColor(bm, colormap, getX() + dx, getZ() + dz);
-						raccum += (rmult >> 16) & 0xFF;
-						gaccum += (rmult >> 8) & 0xFF;
-						baccum += rmult & 0xFF;
-						cnt++;
-					}
-				}
-				cnt = (cnt > 0) ? cnt : 1;
-				mult = ((raccum / cnt) << 16) | ((gaccum / cnt) << 8) | (baccum / cnt);
-			} catch (Exception exc) {
-				//Log.info("getSmoothFoliageColorMultiplier() error: " + exc);
+		/**
+		 * Biome of a block as seen by the client: same as BiomeManager.getBiome, which picks one of the 8 surrounding
+		 * noise biomes using seeded jitter, so biome borders are not aligned on the 4x4 grid
+		 */
+		private BiomeMap getZoomedBiome(int bx, int by, int bz) {
+			long key = (((long) (bx & 0x3FFFFFF)) << 38) | (((long) (bz & 0x3FFFFFF)) << 12) | (by & 0xFFF);
+			// Fibonacci hashing: the top bits of the product depend on every bit of the key, so the 25 blocks of a
+			// blend square land in different slots (the low bits of x and z alone would map them to one slot)
+			int slot = (int) ((key * 0x9E3779B97F4A7C15L) >>> (64 - ZOOM_CACHE_BITS));
+			BiomeMap bm = zoomCacheVal[slot];
+			if ((bm != null) && (zoomCacheKey[slot] == key)) {
+				return bm;
 			}
-			//Log.info(String.format("getSmoothFoliageColorMultiplier() at %d, %d = %X", x, z, mult));
-
-			return mult;
+			int absX = bx - 2;
+			int absY = by - 2;
+			int absZ = bz - 2;
+			int parentX = absX >> 2;
+			int parentY = absY >> 2;
+			int parentZ = absZ >> 2;
+			double fractX = (absX & 3) / 4.0;
+			double fractY = (absY & 3) / 4.0;
+			double fractZ = (absZ & 3) / 4.0;
+			int minI = 0;
+			double minDist = Double.POSITIVE_INFINITY;
+			for (int i = 0; i < 8; i++) {
+				boolean xEven = (i & 4) == 0;
+				boolean yEven = (i & 2) == 0;
+				boolean zEven = (i & 1) == 0;
+				double d = getFiddledDistance(biomeZoomSeed, xEven ? parentX : parentX + 1, yEven ? parentY : parentY + 1,
+						zEven ? parentZ : parentZ + 1, xEven ? fractX : fractX - 1.0, yEven ? fractY : fractY - 1.0,
+						zEven ? fractZ : fractZ - 1.0);
+				if (minDist > d) {
+					minI = i;
+					minDist = d;
+				}
+			}
+			bm = getNoiseBiome((minI & 4) == 0 ? parentX : parentX + 1, (minI & 2) == 0 ? parentY : parentY + 1,
+					(minI & 1) == 0 ? parentZ : parentZ + 1);
+			zoomCacheKey[slot] = key;
+			zoomCacheVal[slot] = bm;
+			return bm;
 		}
 
-		@Override
-		public final int getSmoothColorMultiplier(int[] colormap, int[] swampmap) {
-			int mult = 0xFFFFFF;
+		private BiomeMap getBlendBiome(int dx, int dz) {
+			if (useBiomeZoom) {
+				int nx = x + dx;
+				int nz = z + dz;
+				int cx = nx >> 4;
+				int cz = nz >> 4;
+				if ((cx < x_min) || (cx > x_max) || (cz < z_min) || (cz > z_max)) {
+					return BiomeMap.NULL;
+				}
+				GenericChunk c = snaparray[(cx - x_min) + ((cz - z_min) * x_dim)];
+				if (c == null) {
+					return BiomeMap.NULL;
+				}
+				// Since 26.4 the zoom is applied when the chunk is generated: read the biome of the block
+				if (c.biomesPerBlock) {
+					return c.getBiome(nx, y, nz);
+				}
+				return getZoomedBiome(nx, y, nz);
+			}
+			return getBiomeRel(dx, dz);
+		}
 
+		/**
+		 * Average of the biome colors over a (2r+1)x(2r+1) square, as ClientLevel.calculateBlockTint does with the
+		 * default Biome Blend setting. Texels of the same block share the result, so the last one is cached.
+		 */
+		private int getBlendedColor(BlendType type, int[] colormap, int[] swampmap) {
+			if ((blendX == x) && (blendY == y) && (blendZ == z) && (blendType == type) && (blendMap == colormap)
+					&& (blendSwampMap == swampmap)) {
+				return blendResult;
+			}
+			int mult = 0xFFFFFF;
 			try {
 				int raccum = 0;
 				int gaccum = 0;
 				int baccum = 0;
 				int cnt = 0;
-				for (int dx = -1; dx <= 1; dx++) {
-					for (int dz = -1; dz <= 1; dz++) {
-						BiomeMap bm = getBiomeRel(dx, dz);
-						if (bm == BiomeMap.NULL) continue; 
+				for (int dx = -BIOME_BLEND_RADIUS; dx <= BIOME_BLEND_RADIUS; dx++) {
+					for (int dz = -BIOME_BLEND_RADIUS; dz <= BIOME_BLEND_RADIUS; dz++) {
+						BiomeMap bm = getBlendBiome(dx, dz);
+						if (bm == BiomeMap.NULL) continue;
 						int rmult;
-						if (bm == BiomeMap.SWAMPLAND) {
-							rmult = swampmap[bm.biomeLookup()];
-						} else {
-							rmult = colormap[bm.biomeLookup()];
+						switch (type) {
+							case GRASS:
+								rmult = getGrassColor(bm, colormap, x + dx, z + dz);
+								break;
+							case FOLIAGE:
+								rmult = getFoliageColor(bm, colormap, x + dx, z + dz);
+								break;
+							case SWAMP:
+								rmult = (bm == BiomeMap.SWAMPLAND) ? swampmap[bm.biomeLookup()] : colormap[bm.biomeLookup()];
+								break;
+							case WATER:
+								rmult = bm.getWaterColorMult();
+								break;
+							default:
+								rmult = colormap[bm.biomeLookup()];
+								break;
 						}
 						raccum += (rmult >> 16) & 0xFF;
 						gaccum += (rmult >> 8) & 0xFF;
@@ -261,70 +347,41 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 				cnt = (cnt > 0) ? cnt : 1;
 				mult = ((raccum / cnt) << 16) | ((gaccum / cnt) << 8) | (baccum / cnt);
 			} catch (Exception exc) {
-				//Log.info("getSmoothColorMultiplier() error: " + exc);
+				//Log.info("getBlendedColor() error: " + exc);
 			}
-			//Log.info(String.format("getSmoothColorMultiplier() at %d, %d = %X", x, z, mult));
-
+			blendX = x;
+			blendY = y;
+			blendZ = z;
+			blendType = type;
+			blendMap = colormap;
+			blendSwampMap = swampmap;
+			blendResult = mult;
 			return mult;
+		}
+
+		@Override
+		public final int getSmoothGrassColorMultiplier(int[] colormap) {
+			return getBlendedColor(BlendType.GRASS, colormap, null);
+		}
+
+		@Override
+		public final int getSmoothFoliageColorMultiplier(int[] colormap) {
+			return getBlendedColor(BlendType.FOLIAGE, colormap, null);
+		}
+
+		@Override
+		public final int getSmoothColorMultiplier(int[] colormap, int[] swampmap) {
+			return getBlendedColor(BlendType.SWAMP, colormap, swampmap);
 		}
 
 		@Override
 		public final int getSmoothWaterColorMultiplier() {
-			int multv = 0xFFFFFF;
-			try {
-				int raccum = 0;
-				int gaccum = 0;
-				int baccum = 0;
-				int cnt = 0;
-				for (int dx = -1; dx <= 1; dx++) {
-					for (int dz = -1; dz <= 1; dz++) {
-						BiomeMap bm = getBiomeRel(dx, dz);
-						if (bm == BiomeMap.NULL) continue; 
-						int rmult = bm.getWaterColorMult();
-						raccum += (rmult >> 16) & 0xFF;
-						gaccum += (rmult >> 8) & 0xFF;
-						baccum += rmult & 0xFF;
-						cnt++;
-					}
-				}
-				cnt = (cnt > 0) ? cnt : 1;
-				multv = ((raccum / cnt) << 16) | ((gaccum / cnt) << 8) | (baccum / cnt);
-			} catch (Exception exc) {
-				//Log.info("getSmoothWaterColorMultiplier(nomap) error: " + exc);
-			}
-			//Log.info(String.format("getSmoothWaterColorMultiplier(nomap) at %d, %d = %X", x, z, multv));
-
-			return multv;
+			return getBlendedColor(BlendType.WATER, null, null);
 		}
 
 		@Override
 		public final int getSmoothWaterColorMultiplier(int[] colormap) {
-			int mult = 0xFFFFFF;
-
-			try {
-				int raccum = 0;
-				int gaccum = 0;
-				int baccum = 0;
-				int cnt = 0;
-				for (int dx = -1; dx <= 1; dx++) {
-					for (int dz = -1; dz <= 1; dz++) {
-						BiomeMap bm = getBiomeRel(dx, dz);
-						if (bm == BiomeMap.NULL) continue; 
-						int rmult = colormap[bm.biomeLookup()];
-						raccum += (rmult >> 16) & 0xFF;
-						gaccum += (rmult >> 8) & 0xFF;
-						baccum += rmult & 0xFF;
-						cnt++;
-					}
-				}
-				cnt = (cnt > 0) ? cnt : 1;
-				mult = ((raccum / cnt) << 16) | ((gaccum / cnt) << 8) | (baccum / cnt);
-			} catch (Exception exc) {
-				//Log.info("getSmoothWaterColorMultiplier() error: " + exc);
-			}
-			//Log.info(String.format("getSmoothWaterColorMultiplier() at %d, %d = %X", x, z, mult));
-
-			return mult;
+			return getBlendedColor(BlendType.COLORMAP, colormap, null);
 		}
 
 		/**
@@ -621,6 +678,9 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 
 	public void setChunks(DynmapWorld dw, List<DynmapChunk> chunks) {
 		this.dw = dw;
+		Long zoomSeed = dw.getBiomeZoomSeed();
+		useBiomeZoom = (zoomSeed != null);
+		biomeZoomSeed = useBiomeZoom ? zoomSeed : 0L;
 		nsect = (int)Math.ceil((dw.worldheight - dw.minY) / 16.0);
 		sectoff = (int)(Math.ceil((-dw.minY) / 16.0));
 		this.chunks = chunks;
@@ -1193,6 +1253,9 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 		return true;
 	}
 
+	// Data version of 26.4-snapshot-1, the first to store biomes per block
+	private static final int DATA_VERSION_BIOMES_PER_BLOCK = 5119;
+
 	private static final String litStates[] = { "light", "spawn", "heightmaps", "full", "minecraft:light", "minecraft:spawn", "minecraft:heightmaps", "minecraft:full"};
 
 	/**
@@ -1297,6 +1360,9 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
 
 		// Set chunk info
 		bld.coords(x, z).chunkStatus(status).dataVersion(version);
+		// Biomes are stored per block since 26.4-snapshot-1. A section with a single biome does not show it,
+		// so also go by the data version.
+		boolean biomesPerBlock = (version >= DATA_VERSION_BIOMES_PER_BLOCK);
 		
         if (nbt.contains("InhabitedTime")) {
         	bld.inhabitedTicks(nbt.getLong("InhabitedTime"));
@@ -1468,21 +1534,26 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
                 GenericNBTList bpalette = nbtbiomes.getList("palette", 8);
                 GenericBitStorage bdata = null;
                 // Up to 26.3 a section has one biome per 4x4x4 cell (64 entries), which never needs 64 longs.
-                // 26.4 stores one per block (4096 entries, 64 longs or more). Dynmap only keeps one biome
-                // per cell, so we take one of the blocks in the middle of each cell. 26.4 writes these with
-                // ceil(log2(palette size)) bits per entry.
-                boolean perBlock = bdataPacked.length >= 64;
-                if (perBlock) {
-                    bdata = nbt.makeBitStorage(Math.max(1, 32 - Integer.numberOfLeadingZeros(bpalette.size() - 1)), 4096, bdataPacked);
+                // 26.4 stores one per block (4096 entries, 64 longs or more), written with
+                // ceil(log2(palette size)) bits per entry. These are kept packed and read per block.
+                if (bdataPacked.length >= 64) {
+                    BiomeMap[] bpal = new BiomeMap[bpalette.size()];
+                    for (int j = 0; j < bpal.length; j++) {
+                        bpal[j] = BiomeMap.byBiomeResourceLocation(bpalette.getString(j));
+                    }
+                    bdata = nbt.makeBitStorage(Math.max(1, 32 - Integer.numberOfLeadingZeros(bpal.length - 1)), 4096, bdataPacked);
+                    sbld.packedBiomes(bpal, bdata);
+                    biomesPerBlock = true;
                 }
-                else if (bdataPacked.length > 0) {
-                	int valsPerLong = (64 / bdataPacked.length);
-                    bdata = nbt.makeBitStorage((64 + valsPerLong - 1) / valsPerLong, 64, bdataPacked);
-                }
-                for (int j = 0; j < 64; j++) {
-                    int idx = perBlock ? ((((j & 0x30) >> 2) + 2) << 8) | (((j & 0xC) + 2) << 4) | (((j & 0x3) << 2) + 2) : j;
-                    int b = bdata != null ? bdata.get(idx) : 0;
-                    sbld.xyzBiome(j & 0x3, (j & 0x30) >> 4, (j & 0xC) >> 2, BiomeMap.byBiomeResourceLocation(bpalette.getString(b)));
+                else {
+                    if (bdataPacked.length > 0) {
+                        int valsPerLong = (64 / bdataPacked.length);
+                        bdata = nbt.makeBitStorage((64 + valsPerLong - 1) / valsPerLong, 64, bdataPacked);
+                    }
+                    for (int j = 0; j < 64; j++) {
+                        int b = bdata != null ? bdata.get(j) : 0;
+                        sbld.xyzBiome(j & 0x3, (j & 0x30) >> 4, (j & 0xC) >> 2, BiomeMap.byBiomeResourceLocation(bpalette.getString(b)));
+                    }
                 }
             }
 			else {	// Else, apply legacy biomes
@@ -1513,6 +1584,7 @@ public abstract class GenericMapChunkCache extends MapChunkCache {
         	//Log.info(String.format("generateSky(%d,%d)", x, z));
         	bld.generateSky();
         }
+		bld.biomesPerBlock(biomesPerBlock);
 		return bld.build();
 	}
 
