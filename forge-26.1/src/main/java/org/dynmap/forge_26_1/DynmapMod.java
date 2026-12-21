@@ -22,6 +22,7 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.loading.FMLEnvironment;
 import net.minecraftforge.fml.IExtensionPoint;
 import net.minecraftforge.fml.ModList;
+import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 
@@ -63,6 +64,7 @@ public class DynmapMod
         ServerStartedEvent.BUS.addListener(this::onServerStarted);
         ServerAboutToStartEvent.BUS.addListener(this::onServerStarting);
         ServerStoppingEvent.BUS.addListener(this::onServerStopping);
+        RegisterCommandsEvent.BUS.addListener(this::onRegisterCommands);
 
         context.registerExtensionPoint(IExtensionPoint.DisplayTest.class, 
         		()->new IExtensionPoint.DisplayTest(()->IExtensionPoint.DisplayTest.IGNORESERVERONLY, (remote, isServer)-> true));
@@ -92,12 +94,15 @@ public class DynmapMod
     }
 
     private MinecraftServer server;
-    
+
+    public void onRegisterCommands(RegisterCommandsEvent event) {
+        DynmapPlugin.registerCommands(event.getDispatcher());
+    }
+
     public void onServerStarting(ServerAboutToStartEvent event) {
         server = event.getServer();
         if(plugin == null)
             plugin = proxy.startServer(server);
-		plugin.onStarting(server.getCommands().getDispatcher());
 	}
     
     public void onServerStarted(ServerStartedEvent event) {
