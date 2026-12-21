@@ -5,7 +5,7 @@
     bukkit
     paper
     spigot
-  game-versions: '[1.13,26.4]'
+  game-versions: '[1.13,26.4.1]'
 - module: fabric-1.14.4
   java: '21'
 - module: fabric-1.15.2

@@ -43,7 +43,7 @@ Dynmap is a dynamic web mapping plugin/mod for Minecraft servers. It's a multi-p
 **Platform Implementations:**
 - `spigot/` - Bukkit/PaperMC implementation (`DynmapPlugin.java`)
 - `bukkit-helper-*` - Version-specific NMS code (one per MC version: 1.13-1.21)
-- `fabric-*` - Fabric mod implementations (1.14.4-1.21.x, 26.x); `fabric-26.1` covers MC 26.1-26.3
+- `fabric-*` - Fabric mod implementations (1.14.4-1.21.x, 26.x); `fabric-26.1` covers MC 26.1-26.4
 - `forge-*` - Forge mod implementations (1.17.1-1.21.x, 26.x), built with ForgeGradle 7; 1.17.1-1.19.3 are remapped to SRG names by the Renamer plugin; `forge-26.1` covers MC 26.x
 
 ### Dependency Flow
