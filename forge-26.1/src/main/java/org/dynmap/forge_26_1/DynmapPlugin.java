@@ -201,7 +201,7 @@ public class DynmapPlugin
     }
 
     private static boolean hasSoundType = true;
-    private static java.lang.reflect.Method getSounds;
+    private static java.lang.invoke.MethodHandle getSounds;
 
     /**
      * Name of the block's sound type, used as its material. 26.4 removed getSoundType(), so there
@@ -217,11 +217,13 @@ public class DynmapPlugin
         }
         try {
             if (getSounds == null) {
-                getSounds = BlockState.class.getMethod("getSounds");
+                // Not Class.getMethod(): on Forge it scans BlockStateBase, which has client-only types in its signatures
+                getSounds = java.lang.invoke.MethodHandles.publicLookup().findVirtual(BlockState.class, "getSounds",
+                        java.lang.invoke.MethodType.methodType(java.util.Optional.class));
             }
             Object sounds = getSounds.invoke(bs);
             return (sounds instanceof java.util.Optional) ? ((java.util.Optional<?>) sounds).map(Object::toString).orElse(null) : null;
-        } catch (ReflectiveOperationException | RuntimeException e) {
+        } catch (Throwable e) {
             return null;
         }
     }
@@ -1537,25 +1539,18 @@ public class DynmapPlugin
 		return 1;
     }
     
-    private DynmapCommand dynmapCmd;
-    private DmapCommand dmapCmd;
-    private DmarkerCommand dmarkerCmd;
-    private DynmapExpCommand dynmapexpCmd;
 
-    public void onStarting(CommandDispatcher<CommandSourceStack> cd) {
-        /* Register command hander */
-        dynmapCmd = new DynmapCommand(this);
-        dmapCmd = new DmapCommand(this);
-        dmarkerCmd = new DmarkerCommand(this);
-        dynmapexpCmd = new DynmapExpCommand(this);
-        dynmapCmd.register(cd);
-        dmapCmd.register(cd);
-        dmarkerCmd.register(cd);
-        dynmapexpCmd.register(cd);
-
-        Log.info("Register commands");
+    /**
+     * Register commands. Must run inside RegisterCommandsEvent: since 26.4 the dispatcher is
+     * snapshotted right after the event, so later registrations are ignored.
+     */
+    public static void registerCommands(CommandDispatcher<CommandSourceStack> cd) {
+        new DynmapCommand().register(cd);
+        new DmapCommand().register(cd);
+        new DmarkerCommand().register(cd);
+        new DynmapExpCommand().register(cd);
     }
-    
+
     public void onStart() {
     	initializeBlockStates();
         /* Enable core */
@@ -1703,11 +1698,33 @@ public class DynmapPlugin
     }
     private PlayerTracker playerTracker = null;
     
+    // Forge removed BlockEvent.BlockToolModificationEvent in 26.3 and ChunkEvent.LightingCalculated in 26.4
+    private void registerLightingListener(WorldTracker wt)
+    {
+    	try {
+    		ChunkEvent.LightingCalculated.BUS.addListener(wt::handleChunkLightingCalculated);
+    	} catch (NoClassDefFoundError e) {
+    		Log.info("Chunk lighting events not available");
+    	}
+    }
+
+    private void registerToolModificationListener(WorldTracker wt)
+    {
+    	try {
+    		BlockEvent.BlockToolModificationEvent.BUS.addListener(wt::handleBlockToolModificationEvent);
+    	} catch (NoClassDefFoundError e) {
+    		Log.info("Block tool modification events not available");
+    	}
+    }
+
     private void registerPlayerLoginListener()
     {
     	if (playerTracker == null) {
     		playerTracker = new PlayerTracker();
-    		MinecraftForge.EVENT_BUS.register(playerTracker);
+    		PlayerLoggedInEvent.BUS.addListener(playerTracker::onPlayerLogin);
+    		PlayerLoggedOutEvent.BUS.addListener(playerTracker::onPlayerLogout);
+    		PlayerChangedDimensionEvent.BUS.addListener(playerTracker::onPlayerChangedDimension);
+    		PlayerRespawnEvent.BUS.addListener(playerTracker::onPlayerRespawn);
     	}
     }
 
@@ -1901,10 +1918,10 @@ public class DynmapPlugin
     		if (onchunkgenerate) {
     			ChunkEvent.Load.BUS.addListener(worldTracker::handleChunkLoad);
     			ChunkDataEvent.Save.BUS.addListener(worldTracker::handleChunkDataSave);
-    			ChunkEvent.LightingCalculated.BUS.addListener(worldTracker::handleChunkLightingCalculated);
+    			registerLightingListener(worldTracker);
     		}
     		if (onblockchange) {
-    			BlockEvent.BlockToolModificationEvent.BUS.addListener(worldTracker::handleBlockToolModificationEvent);
+    			registerToolModificationListener(worldTracker);
     			BlockEvent.BreakEvent.BUS.addListener(worldTracker::handleBreakEvent);
     			BlockEvent.CropGrowEvent.BUS.addListener(worldTracker::handleCropGrowEvent);
     			BlockEvent.EntityPlaceEvent.BUS.addListener(worldTracker::handleEntityPlaceEvent);
@@ -2051,12 +2068,10 @@ public class DynmapPlugin
 class DynmapCommandHandler
 {
     private String cmd;
-    private DynmapPlugin plugin;
 
-    public DynmapCommandHandler(String cmd, DynmapPlugin p)
+    public DynmapCommandHandler(String cmd)
     {
         this.cmd = cmd;
-        this.plugin = p;
     }
 
     private static ArgumentType<?> greedyStringArgument() {
@@ -2071,15 +2086,15 @@ class DynmapCommandHandler
     public void register(CommandDispatcher<CommandSourceStack> cd) {
         cd.register(Commands.literal(cmd).
             then(Commands.argument("args", greedyStringArgument()).
-            executes((ctx) -> this.execute(plugin.getMCServer(), ctx.getSource(), ctx.getInput()))).
-            executes((ctx) -> this.execute(plugin.getMCServer(), ctx.getSource(), ctx.getInput())));
+            executes((ctx) -> this.execute(DynmapPlugin.plugin.getMCServer(), ctx.getSource(), ctx.getInput()))).
+            executes((ctx) -> this.execute(DynmapPlugin.plugin.getMCServer(), ctx.getSource(), ctx.getInput())));
     }
 
 //    @Override
     public int execute(MinecraftServer server, CommandSourceStack commandSourceStack,
         String cmdline) {
         String[] args = cmdline.split("\\s+");
-        plugin.onCommand(commandSourceStack, cmd, Arrays.copyOfRange(args, 1, args.length));
+        DynmapPlugin.plugin.onCommand(commandSourceStack, cmd, Arrays.copyOfRange(args, 1, args.length));
         return 1;
     }
 
@@ -2090,23 +2105,23 @@ class DynmapCommandHandler
 }
 
 class DynmapCommand extends DynmapCommandHandler {
-    DynmapCommand(DynmapPlugin p) {
-        super("dynmap", p);
+    DynmapCommand() {
+        super("dynmap");
     }
 }
 class DmapCommand extends DynmapCommandHandler {
-    DmapCommand(DynmapPlugin p) {
-        super("dmap", p);
+    DmapCommand() {
+        super("dmap");
     }
 }
 class DmarkerCommand extends DynmapCommandHandler {
-    DmarkerCommand(DynmapPlugin p) {
-        super("dmarker", p);
+    DmarkerCommand() {
+        super("dmarker");
     }
 }
 class DynmapExpCommand extends DynmapCommandHandler {
-    DynmapExpCommand(DynmapPlugin p) {
-        super("dynmapexp", p);
+    DynmapExpCommand() {
+        super("dynmapexp");
     }
 }
 
