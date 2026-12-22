@@ -85,7 +85,8 @@ public class ForgeMapChunkCache extends GenericMapChunkCache {
 					lev = lev.getCompoundOrEmpty("Level");
 				}
 				// Don't load uncooked chunks
-				String stat = lev.getStringOr("Status", null);
+				// Renamed from "Status" to "status" in 26.4
+				String stat = lev.getStringOr("status", lev.getStringOr("Status", null));
 				ChunkStatus cs = ChunkStatus.byName(stat);
 				if ((stat == null) ||
 				// Needs to be at least lighted
