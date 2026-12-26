@@ -211,7 +211,7 @@ public class IsoHDPerspective implements HDPerspective {
         @Override
         public final void getLightLevelsAtStep(BlockStep step, LightLevels ll) {
             if(((step == BlockStep.Y_MINUS) && (y == 0)) ||
-                    ((step == BlockStep.Y_PLUS) && (y == worldheight))) {
+                    ((step == BlockStep.Y_PLUS) && (y == worldheight - 1))) {
                 getLightLevels(ll);
                 return;
             }
