@@ -109,6 +109,27 @@ public class GenericChunkSection {
 			return String.format("Biome3D(%s)", Arrays.deepToString(biomes));
 		}
 	}
+	// For one biome per block (26.4+), kept packed: palette index of each block in YZX order
+	private static class BiomeAccessPacked implements BiomeAccess {
+		private final BiomeMap palette[];
+		private final GenericBitStorage data;
+		BiomeAccessPacked(BiomeMap[] pal, GenericBitStorage dat) {
+			palette = pal;
+			data = dat;
+		}
+        @Override
+		public final BiomeMap getBiome(int x, int y, int z) {
+			return palette[data.get(((y & 0xF) << 8) | ((z & 0xF) << 4) | (x & 0xF))];
+		}
+        @Override
+		public final BiomeMap getBiome(GenericChunkPos pos) {
+			return palette[data.get(pos.soffset)];
+		}
+        @Override
+		public String toString() {
+			return String.format("BiomePacked(%s)", Arrays.deepToString(palette));
+		}
+	}
 	// For single biome map
 	private static class BiomeAccessSingle implements BiomeAccess {
 		private final BiomeMap biome;
@@ -196,6 +217,8 @@ public class GenericChunkSection {
 		private DynmapBlockState[] bspal;		// Palette for bsblks
 		private BiomeMap baaccumsingle;			// Use for single
 		private BiomeMap baaccum[];				// Use for incremental setting of 3D biome - YZX order or 2D biome (ZX order) length used to control which
+		private BiomeMap bapal[];				// Palette for per block biomes (badata)
+		private GenericBitStorage badata;		// Per block biomes (palette index, YZX order)
 		private boolean empty;
 		// Initialize builder with empty state
 		public Builder() {
@@ -207,6 +230,8 @@ public class GenericChunkSection {
 			bsaccum = null;
 			baaccumsingle = BiomeMap.NULL;
 			baaccum = null;
+			bapal = null;
+			badata = null;
 			bsblks = null;
 			bspal = null;
 			sk = defaultLight;
@@ -237,6 +262,16 @@ public class GenericChunkSection {
 		public Builder singleBiome(BiomeMap bio) {
 			baaccumsingle = bio;
 			baaccum = null;
+			bapal = null;
+			badata = null;
+			return this;
+		}
+		// Set biome per block (26.4+): data holds the palette index of each block, YZX order
+		public Builder packedBiomes(BiomeMap[] palette, GenericBitStorage data) {
+			bapal = palette;
+			badata = data;
+			baaccum = null;
+			baaccumsingle = BiomeMap.NULL;
 			return this;
 		}
 		// Set bipme for 2D style
@@ -373,7 +408,12 @@ public class GenericChunkSection {
 				}
 			}
 			BiomeAccess ba;
-			if (baaccum != null) {
+			if (bapal != null) {
+				ba = (bapal.length == 1) ? new BiomeAccessSingle(bapal[0]) : new BiomeAccessPacked(bapal, badata);
+				bapal = null;
+				badata = null;
+			}
+			else if (baaccum != null) {
 				if (baaccum.length == 64) {	// 3D?
 					ba = new BiomeAccess3D(baaccum);
 				}

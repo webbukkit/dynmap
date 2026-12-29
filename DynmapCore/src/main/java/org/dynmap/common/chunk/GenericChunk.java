@@ -15,13 +15,15 @@ public class GenericChunk {
 	public final int dataVersion;	// Version of chunk data loaded
 	public final String chunkStatus;	// Chunk status of loaded chunk
 	public final boolean isEmpty;	// All sections are empty
+	public final boolean biomesPerBlock;	// Biomes are stored per block (26.4+), with the biome zoom already applied
 	
-	private GenericChunk(int cx, int cz, int cy_min, GenericChunkSection[] sections, long inhabTicks, int dataversion, String chunkstatus) {
+	private GenericChunk(int cx, int cz, int cy_min, GenericChunkSection[] sections, long inhabTicks, int dataversion, String chunkstatus, boolean biomesperblock) {
 		this.cx = cx;
 		this.cz = cz;
 		this.inhabitedTicks = inhabTicks;
 		this.dataVersion = dataversion;
 		this.chunkStatus = chunkstatus;
+		this.biomesPerBlock = biomesperblock;
 		this.sections = new GenericChunkSection[sections.length + 2];	// Add one empty at top and bottom
 		this.cy_min = cy_min - 1;	// Include empty at bottom
 		Arrays.fill(this.sections, GenericChunkSection.EMPTY);	// Fill all spots with empty, including pad on bottom/top
@@ -88,6 +90,7 @@ public class GenericChunk {
     	long inhabTicks;
     	String chunkstatus;
     	int dataversion;
+    	boolean biomesperblock;
     	
     	public Builder(int world_ymin, int world_ymax) {
     		reset(world_ymin, world_ymax);
@@ -97,6 +100,7 @@ public class GenericChunk {
     		y_min = world_ymin >> 4;
     		dataversion = 0;
     		chunkstatus = null;
+    		biomesperblock = false;
     		int y_max = (world_ymax + 15) >> 4;	// Round up
     		sections = new GenericChunkSection[y_max - y_min + 1];	// Range for all potential sections
     	}
@@ -110,6 +114,11 @@ public class GenericChunk {
     		if ((sy >= y_min) && ((sy - y_min) < sections.length)) {
     			this.sections[sy - y_min] = sect;
     		}
+    		return this;
+    	}
+    	// Set whether biomes are stored per block (26.4+)
+    	public Builder biomesPerBlock(boolean perblock) {
+    		this.biomesperblock = perblock;
     		return this;
     	}
     	// Set coordinates
@@ -229,7 +238,7 @@ public class GenericChunk {
     	}
     	// Build chunk
     	public GenericChunk build() {
-    		return new GenericChunk(x, z, y_min, sections, inhabTicks, dataversion, chunkstatus);
+    		return new GenericChunk(x, z, y_min, sections, inhabTicks, dataversion, chunkstatus, biomesperblock);
     	}
     }
 }
